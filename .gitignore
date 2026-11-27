@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Banco SQLite local
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Variáveis de ambiente (credenciais NUNCA vão para o repositório)
+.env
+.env.*
+!.env.example
+
+.DS_Store
+.vscode/
+.idea/
+*.log

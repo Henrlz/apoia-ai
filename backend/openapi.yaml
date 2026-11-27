@@ -1,0 +1,332 @@
+openapi: 3.0.3
+info:
+  title: Apoia Aí API
+  version: 1.0.0
+  description: |
+    API de doações via PIX integrada ao gateway **Juntos Se Faz** (ambiente staging).
+
+    - Autenticação: `Authorization: Bearer <token>` (obtido em `/auth/login` ou `/auth/register`).
+    - Valores monetários em reais (`number`, até 2 casas decimais).
+    - Erros seguem sempre o formato `{ "error": { "code", "message", "details"? } }`.
+servers:
+  - url: /api
+tags:
+  - name: Auth
+  - name: Campanhas
+  - name: Pagamentos
+  - name: Webhooks
+  - name: Sistema
+
+paths:
+  /health:
+    get:
+      tags: [Sistema]
+      summary: Verificação de saúde
+      responses:
+        '200': { description: OK }
+
+  /config:
+    get:
+      tags: [Sistema]
+      summary: Configuração pública usada pelo front-end
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gateway: { type: string, example: juntosefaz }
+                  environment: { type: string, enum: [staging, mock] }
+                  allowSimulation: { type: boolean }
+                  webhookEnabled: { type: boolean }
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Cria uma conta
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80, example: Maria Silva }
+                email: { type: string, format: email, example: maria@example.com }
+                password: { type: string, minLength: 8, maxLength: 72, description: 'Ao menos uma letra e um número', example: senhaForte1 }
+      responses:
+        '201': { $ref: '#/components/responses/AuthResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Autentica e devolve um JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/AuthResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Usuário autenticado
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /campaigns:
+    get:
+      tags: [Campanhas]
+      summary: Lista campanhas ativas com o total arrecadado
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Campaign' }
+
+  /campaigns/{id}:
+    get:
+      tags: [Campanhas]
+      summary: Detalhe de uma campanha
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Campaign' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /payments:
+    post:
+      tags: [Pagamentos]
+      summary: Cria uma doação (cobrança PIX no gateway)
+      description: |
+        Registra o pagamento localmente e cria a cobrança no Juntos Se Faz.
+        Se o gateway falhar, o pagamento fica com status `failed` e a API responde 502.
+
+        `simulateStatus` só é aceito quando `ALLOW_PAYMENT_SIMULATION=true`
+        e é repassado ao staging do gateway para simular o resultado.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [campaignId, amount]
+              properties:
+                campaignId: { type: integer, example: 1 }
+                amount: { type: number, minimum: 5, maximum: 10000, example: 25.5 }
+                message: { type: string, maxLength: 140, example: Força nessa campanha! }
+                simulateStatus: { type: string, enum: [pending, approved, declined, failed] }
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [Pagamentos]
+      summary: Histórico de doações do usuário
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Payment' }
+                  summary:
+                    type: object
+                    properties:
+                      count: { type: integer }
+                      totalApproved: { type: number }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /payments/{id}:
+    get:
+      tags: [Pagamentos]
+      summary: Consulta um pagamento
+      description: Se o pagamento estiver pendente, consulta o gateway e atualiza o status antes de responder.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /webhooks/juntosefaz:
+    post:
+      tags: [Webhooks]
+      summary: Recebe notificações de status do gateway
+      description: |
+        O corpo deve vir assinado com HMAC-SHA256 usando `JUNTOSEFAZ_WEBHOOK_SECRET`,
+        no header `X-Juntosefaz-Signature: sha256=<hex>`.
+        Mudanças de status respeitam a máquina de estados (ex.: `approved` não volta para `pending`).
+      parameters:
+        - { name: X-Juntosefaz-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, status]
+              properties:
+                event: { type: string, example: payment.updated }
+                id: { type: string, example: payments_0123456789abcdef }
+                status: { type: string, example: approved }
+      responses:
+        '200':
+          description: Evento recebido
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: boolean }
+                  outcome: { type: string, enum: [updated, unchanged, payment_not_found, unknown_status] }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string }
+
+    Campaign:
+      type: object
+      properties:
+        id: { type: integer }
+        slug: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        description: { type: string }
+        organizer: { type: string }
+        emoji: { type: string }
+        goal: { type: number }
+        raised: { type: number }
+        donationsCount: { type: integer }
+        progress: { type: integer, description: 'Percentual da meta (0–100)' }
+
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        campaign:
+          type: object
+          properties:
+            id: { type: integer }
+            title: { type: string }
+            emoji: { type: string }
+        amount: { type: number }
+        currency: { type: string, example: BRL }
+        method: { type: string, example: pix }
+        status: { type: string, enum: [pending, approved, declined, failed, cancelled, refunded, expired] }
+        reference: { type: string }
+        gateway: { type: string, example: juntosefaz }
+        gatewayPaymentId: { type: string, nullable: true }
+        pixCode: { type: string, nullable: true }
+        message: { type: string, nullable: true }
+        errorMessage: { type: string, nullable: true }
+        simulated: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+
+  responses:
+    AuthResult:
+      description: Autenticado
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              token: { type: string }
+              user: { $ref: '#/components/schemas/User' }
+    Error:
+      description: Erro
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Dados inválidos (`details` traz `field` e `message` de cada problema)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

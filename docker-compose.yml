@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /app/data/apoia-ai.db
+      STATIC_DIR: /app/public
+      CORS_ORIGIN: http://localhost:3333
+    ports:
+      - "3333:3333"
+    volumes:
+      - apoia-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  apoia-data:

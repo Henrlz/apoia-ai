@@ -1,0 +1,14 @@
+{
+  "name": "apoia-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma de doações via PIX integrada ao gateway Juntos Se Faz",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:api": "npm --prefix backend run dev",
+    "dev:web": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build && npm --prefix backend run build",
+    "test": "npm --prefix backend test",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck"
+  }
+}
